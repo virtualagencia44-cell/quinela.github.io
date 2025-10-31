@@ -1,0 +1,2075 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="A web application that simulates a betting terminal for the Argentinian Quiniela lottery. It allows users to place bets, generate and print tickets, and view sales and winnings reports." />
+    <title>Quiniela Argentina Terminal</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <style>
+      @media print {
+        body * {
+          visibility: hidden;
+        }
+        #printable-ticket, #printable-ticket * {
+          visibility: visible;
+        }
+        #printable-ticket {
+          position: absolute;
+          left: 0;
+          top: 0;
+          width: 100%;
+        }
+      }
+      .custom-checkbox {
+        width: 1.25rem; /* 20px */
+        height: 1.25rem; /* 20px */
+        border: 2px solid #60a5fa; /* border-blue-400 */
+        border-radius: 9999px; /* rounded-full */
+        cursor: pointer;
+        display: inline-block;
+        transition: background-color 0.2s;
+      }
+      .custom-checkbox.checked {
+        background-color: #3b82f6; /* bg-blue-600 */
+      }
+    </style>
+  <script type="importmap">
+{
+  "imports": {
+    "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.0/",
+    "react/": "https://aistudiocdn.com/react@^19.2.0/",
+    "react": "https://aistudiocdn.com/react@^19.2.0"
+  }
+}
+</script>
+<link rel="stylesheet" href="/index.css">
+</head>
+  <body class="bg-gray-100">
+    <div id="root"></div>
+    
+    <!-- React and ReactDOM -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    
+    <!-- Babel Standalone for JSX/TSX Transpilation -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <script type="text/babel" data-presets="react,typescript">
+      // --- START OF COMBINED APPLICATION CODE ---
+
+      // Global React hooks for convenience
+      const { useState, useEffect, useMemo, useRef, useCallback, createContext, useContext } = React;
+
+      // --- From types.ts ---
+      var BetType;
+      (function (BetType) {
+          BetType["QUINIELA"] = "Quiniela";
+          BetType["REDOBLONA"] = "Redoblona";
+      })(BetType || (BetType = {}));
+      
+      // --- From utils/formatters.ts ---
+      const formatCurrency = (amount) => {
+          return new Intl.NumberFormat('es-AR', {
+              style: 'currency',
+              currency: 'ARS',
+          }).format(amount);
+      };
+      const formatFullDate = (date) => {
+          return new Intl.DateTimeFormat('es-AR', {
+              dateStyle: 'full',
+          }).format(date);
+      };
+      const formatDateShort = (date) => {
+          return new Intl.DateTimeFormat('es-AR', {
+              day: '2-digit',
+              month: '2-digit',
+              year: 'numeric'
+          }).format(date);
+      };
+      const formatTime = (date) => {
+          return date.toLocaleTimeString('es-AR', {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+              hour12: false
+          });
+      };
+      const formatTicketNumber = (id) => {
+          return id.toString().padStart(4, '0');
+      }
+      const formatBetNumber = (number) => {
+          if (number.length === 3) return `*${number}`;
+          if (number.length === 2) return `**${number}`;
+          return number;
+      }
+      
+      // --- From constants.ts ---
+      const LOTTERIES = [
+        { id: 'NAC', name: 'Nacional' },
+        { id: 'PRO', name: 'Provincia' },
+        { id: 'CHA', name: 'Chaco' },
+        { id: 'NQN', name: 'Neuquén' },
+        { id: 'RIO', name: 'Río Negro' },
+        { id: 'SAN', name: 'Santiago' },
+        { id: 'JUJ', name: 'Jujuy' },
+        { id: 'FOR', name: 'Formosa' },
+        { id: 'MZA', name: 'Mendoza' },
+        { id: 'CTE', name: 'Corrientes' },
+        { id: 'SFE', name: 'Santa Fe' },
+        { id: 'COR', name: 'Córdoba' },
+        { id: 'MIS', name: 'Misiones' },
+        { id: 'TUC', name: 'Tucumán' },
+        { id: 'SAL', name: 'Salta' },
+        { id: 'ORO', name: 'Oro' },
+      ];
+      const DRAW_TIMES = [
+        { time: '10:15', name: 'La Previa' },
+        { time: '12:00', name: 'La Primera' },
+        { time: '15:00', name: 'Matutina' },
+        { time: '18:00', name: 'Vespertina' },
+        { time: '21:00', name: 'Nocturna' },
+      ];
+      const BASE_DRAW_NUMBER = 51594;
+      const HOLIDAYS_2025 = [
+        { date: '2025-01-01', name: 'Año Nuevo' },
+        { date: '2025-03-03', name: 'Carnaval' },
+        { date: '2025-03-04', name: 'Carnaval' },
+        { date: '2025-03-24', name: 'Día Nacional de la Memoria por la Verdad y la Justicia' },
+        { date: '2025-04-02', name: 'Día del Veterano y de los Caídos en la Guerra de Malvinas' },
+        { date: '2025-04-18', name: 'Viernes Santo' },
+        { date: '2025-05-01', name: 'Día del Trabajador' },
+        { date: '2025-05-25', name: 'Día de la Revolución de Mayo' },
+        { date: '2025-06-17', name: 'Paso a la Inmortalidad del Gral. Don Martín Miguel de Güemes' },
+        { date: '2025-06-20', name: 'Paso a la Inmortalidad del Gral. Manuel Belgrano' },
+        { date: '2025-07-09', name: 'Día de la Independencia' },
+        { date: '2025-08-18', name: 'Paso a la Inmortalidad del Gral. José de San Martín (Trasladado)' },
+        { date: '2025-10-13', name: 'Día del Respeto a la Diversidad Cultural (Trasladado)' },
+        { date: '2025-11-20', name: 'Día de la Soberanía Nacional' },
+        { date: '2025-12-08', name: 'Inmaculada Concepción de María' },
+        { date: '2025-12-25', name: 'Navidad' },
+      ];
+
+
+      // --- From api/supabaseApi.ts (NEW: Replaces mockApi) ---
+      const supabaseApi = (() => {
+          const SUPABASE_URL = 'https://hoekaoksqqakwedykraf.supabase.co';
+          const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhvZWthb2tzcXFha3dlZHlrcmFmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjE5MzQ1NDcsImV4cCI6MjA3NzUxMDU0N30.SEOwBu6EDg3xiLAOcYAk0a0Ld3hoxXLr4SYVfgbOAuM';
+          
+          if (!window.supabase) {
+              console.error("Supabase client not loaded. Please check the script tag in your HTML.");
+              // Return a dummy API to prevent the app from crashing.
+              const dummyAsync = async () => { throw new Error("Supabase client not loaded.") };
+              return {
+                  loginUser: dummyAsync, registerUser: dummyAsync, updateUserProfile: dummyAsync,
+                  getTicketsForUser: dummyAsync, createTicket: dummyAsync, deleteTicket: dummyAsync,
+                  exportAllData: dummyAsync, importAllData: dummyAsync,
+              };
+          }
+
+          const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+      
+          // --- User API ---
+          const loginUser = async (username, password) => {
+              const { data, error } = await supabase
+                  .from('users')
+                  .select('*')
+                  .eq('username', username)
+                  .single();
+      
+              if (error || !data) {
+                  return { success: false, message: 'Usuario no encontrado.' };
+              }
+      
+              if (data.password === password) {
+                  return { success: true, user: data };
+              } else {
+                  return { success: false, message: 'Contraseña incorrecta.' };
+              }
+          };
+      
+          const registerUser = async (username, password) => {
+              const { data: existingUser } = await supabase
+                  .from('users')
+                  .select('username')
+                  .eq('username', username)
+                  .single();
+      
+              if (existingUser) {
+                  return { success: false, message: 'El nombre de usuario ya existe.' };
+              }
+      
+              const { error } = await supabase
+                  .from('users')
+                  .insert([{ username, password, avatar: null }]);
+              
+              if (error) {
+                  console.error('Supabase register error:', error);
+                  return { success: false, message: 'Error al registrar el usuario.' };
+              }
+      
+              return { success: true };
+          };
+      
+          const updateUserProfile = async (updates) => {
+              const { currentUsername, newUsername, currentPassword, newPassword, avatar } = updates;
+              
+              const { data: userToUpdate, error: fetchError } = await supabase
+                  .from('users')
+                  .select('*')
+                  .eq('username', currentUsername)
+                  .single();
+      
+              if (fetchError || !userToUpdate) {
+                  return { success: false, message: 'Error: Usuario no encontrado.' };
+              }
+      
+              const updatePayload = {};
+      
+              if (newPassword) {
+                  if (userToUpdate.password !== currentPassword) {
+                      return { success: false, message: 'La contraseña actual es incorrecta.' };
+                  }
+                  updatePayload.password = newPassword;
+              }
+      
+              if (avatar !== undefined) {
+                  updatePayload.avatar = avatar;
+              }
+      
+              if (newUsername && newUsername !== currentUsername) {
+                   const { data: existingUser } = await supabase
+                      .from('users')
+                      .select('username')
+                      .eq('username', newUsername)
+                      .single();
+      
+                  if (existingUser) {
+                       return { success: false, message: 'Ese nombre de usuario ya está en uso.' };
+                  }
+                  updatePayload.username = newUsername;
+              }
+              
+              if (Object.keys(updatePayload).length > 0) {
+                  const { data: updatedUser, error: updateError } = await supabase
+                      .from('users')
+                      .update(updatePayload)
+                      .eq('username', currentUsername)
+                      .select()
+                      .single();
+      
+                  if (updateError) {
+                      console.error('Supabase profile update error:', updateError);
+                      return { success: false, message: 'Error al actualizar el perfil.' };
+                  }
+      
+                  if (newUsername && newUsername !== currentUsername) {
+                      const { error: ticketUpdateError } = await supabase
+                          .from('tickets')
+                          .update({ username: newUsername })
+                          .eq('username', currentUsername);
+      
+                      if (ticketUpdateError) {
+                          console.error('Failed to update tickets for username change:', ticketUpdateError);
+                      }
+                  }
+      
+                  return { success: true, user: updatedUser, message: 'Perfil actualizado con éxito.' };
+              }
+      
+              return { success: true, user: userToUpdate, message: 'No se han realizado cambios.' };
+          };
+          
+          // --- Ticket API ---
+          const getTicketsForUser = async (username) => {
+              const { data, error } = await supabase
+                  .from('tickets')
+                  .select('*')
+                  .eq('username', username)
+                  .order('created_at', { ascending: false });
+      
+              if (error) {
+                  console.error('Supabase getTickets error:', error);
+                  return [];
+              }
+      
+              return data.map(ticket => ({ ...ticket, createdAt: new Date(ticket.created_at) }));
+          };
+          
+          const createTicket = async (username, ticketData) => {
+              const payload = {
+                  username,
+                  bets: ticketData.bets,
+                  selectedLotteries: ticketData.selectedLotteries,
+                  totalAmount: ticketData.totalAmount,
+                  winnings: ticketData.winnings,
+                  isVoid: false,
+                  isPaid: false,
+              };
+              
+              const { data, error } = await supabase
+                  .from('tickets')
+                  .insert([payload])
+                  .select()
+                  .single();
+      
+              if (error) {
+                  console.error('Supabase createTicket error:', error);
+                  return null;
+              }
+      
+              return { ...data, createdAt: new Date(data.created_at) };
+          };
+          
+          const deleteTicket = async (username, ticketId) => {
+              const { error } = await supabase
+                  .from('tickets')
+                  .delete()
+                  .eq('id', ticketId)
+                  .eq('username', username);
+      
+              if (error) {
+                  console.error('Supabase deleteTicket error:', error);
+                  return { success: false };
+              }
+              return { success: true };
+          };
+
+          // --- Backup/Restore API ---
+          const exportAllData = async () => {
+              const { data: users, error: userError } = await supabase.from('users').select('*');
+              if (userError) throw userError;
+      
+              const { data: tickets, error: ticketError } = await supabase.from('tickets').select('*');
+              if (ticketError) throw ticketError;
+              
+              const ticketsByUser = tickets.reduce((acc, ticket) => {
+                  if (!acc[ticket.username]) acc[ticket.username] = [];
+                  acc[ticket.username].push(ticket);
+                  return acc;
+              }, {});
+      
+              return { users, tickets: ticketsByUser };
+          };
+
+          const importAllData = async (data) => {
+              if (!data || !Array.isArray(data.users) || typeof data.tickets !== 'object') {
+                  throw new Error("Formato de archivo de respaldo inválido.");
+              }
+      
+              const { error: deleteTicketsError } = await supabase.from('tickets').delete().neq('id', 0);
+              if (deleteTicketsError) throw new Error(`Failed to delete old tickets: ${deleteTicketsError.message}`);
+      
+              const { error: deleteUsersError } = await supabase.from('users').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+              if (deleteUsersError) throw new Error(`Failed to delete old users: ${deleteUsersError.message}`);
+      
+              const usersToInsert = data.users.map(({ id, created_at, ...user }) => user);
+              const { error: insertUsersError } = await supabase.from('users').insert(usersToInsert);
+              if (insertUsersError) throw new Error(`Failed to insert new users: ${insertUsersError.message}`);
+      
+              const allTickets = Object.values(data.tickets).flat();
+              if (allTickets.length > 0) {
+                  const ticketsToInsert = allTickets.map(({ id, ...ticket }) => ({...ticket, created_at: ticket.createdAt }));
+                  const { error: insertTicketsError } = await supabase.from('tickets').insert(ticketsToInsert);
+                  if (insertTicketsError) throw new Error(`Failed to insert new tickets: ${insertTicketsError.message}`);
+              }
+          };
+          
+          return {
+              loginUser,
+              registerUser,
+              updateUserProfile,
+              getTicketsForUser,
+              createTicket,
+              deleteTicket,
+              exportAllData,
+              importAllData,
+          };
+      })();
+
+      // --- From api/quiniela.ts (This is for fetching external results, unchanged) ---
+      const mockFetchResultsAPI = async () => {
+        console.log("Fetching latest lottery results...");
+        const generateWinners = (lotteryId, drawTime, date) => {
+            const winners = [];
+            for (let i = 1; i <= 20; i++) {
+                const number = Math.floor(Math.random() * 10000).toString().padStart(4, '0');
+                winners.push({ lotteryId, drawTime, date, position: i, number: number });
+            }
+            return winners;
+        };
+        const generateDynamicWinningNumbers = () => {
+            const now = new Date();
+            const allWinners = [];
+            const dateString = now.toISOString().split('T')[0];
+            const currentTimeString = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+            DRAW_TIMES.forEach(draw => {
+                if (currentTimeString >= draw.time) {
+                    allWinners.push(...generateWinners('NAC', draw.time, dateString));
+                    allWinners.push(...generateWinners('PRO', draw.time, dateString));
+                    if (draw.time >= '15:00') {
+                        allWinners.push(...generateWinners('SFE', draw.time, dateString));
+                    }
+                }
+            });
+            return allWinners;
+        };
+        return new Promise(resolve => {
+            setTimeout(() => {
+                const data = generateDynamicWinningNumbers();
+                console.log("Results received.");
+                resolve(data);
+            }, 750);
+        });
+      };
+
+      // --- From hooks/useClock.ts ---
+      const useClock = () => {
+        const [time, setTime] = useState(new Date());
+        useEffect(() => {
+          const timerId = setInterval(() => { setTime(new Date()); }, 1000);
+          return () => { clearInterval(timerId); };
+        }, []);
+        return time;
+      };
+
+      // --- From hooks/useLocalStorage.ts (Only used for session now) ---
+      function useLocalStorage(key, initialValue) {
+        const getValue = useCallback(() => {
+            try {
+                const item = window.localStorage.getItem(key);
+                return item ? JSON.parse(item) : (initialValue instanceof Function ? initialValue() : initialValue);
+            } catch (error) {
+                console.warn(`Error reading localStorage key "${key}":`, error);
+                return initialValue instanceof Function ? initialValue() : initialValue;
+            }
+        }, [key, initialValue]);
+
+        const [storedValue, setStoredValue] = useState(getValue);
+
+        const setValue = useCallback(value => {
+            try {
+                const valueToStore = value instanceof Function ? value(storedValue) : value;
+                setStoredValue(valueToStore);
+                window.localStorage.setItem(key, JSON.stringify(valueToStore));
+            } catch (error) {
+                console.error(`Error setting localStorage key "${key}":`, error);
+            }
+        }, [key, storedValue]);
+        
+        return [storedValue, setValue];
+      }
+      
+      // --- From context/AuthContext.tsx (REFACTORED) ---
+      const AuthContext = createContext(undefined);
+      
+      const AuthProvider = ({ children }) => {
+          const [currentUser, setCurrentUser] = useLocalStorage('quiniela_currentUser', null);
+          
+          const login = useCallback(async (username, password) => {
+              const result = await supabaseApi.loginUser(username, password);
+              if (result.success) {
+                  setCurrentUser(result.user);
+              }
+              return result;
+          }, [setCurrentUser]);
+          
+          const register = useCallback(async (username, password) => {
+              return await supabaseApi.registerUser(username, password);
+          }, []);
+          
+          const logout = useCallback(() => {
+              setCurrentUser(null);
+          }, [setCurrentUser]);
+          
+          const updateUser = useCallback(async (updates) => {
+              const result = await supabaseApi.updateUserProfile(updates);
+              if (result.success) {
+                  setCurrentUser(result.user);
+              }
+              return result;
+          }, [setCurrentUser]);
+          
+          const value = useMemo(() => ({
+              currentUser,
+              login,
+              register,
+              logout,
+              updateUser,
+          }), [currentUser, login, register, logout, updateUser]);
+          
+          return (
+              <AuthContext.Provider value={value}>
+                  {children}
+              </AuthContext.Provider>
+          );
+      };
+      
+      const useAuth = () => {
+          const context = useContext(AuthContext);
+          if (context === undefined) {
+              throw new Error('useAuth must be used within an AuthProvider');
+          }
+          return context;
+      }
+
+      // --- From context/AppContext.tsx (REFACTORED) ---
+      const AppContext = createContext(undefined);
+
+      const AppProvider = ({ children, user }) => {
+        const [tickets, setTickets] = useState([]);
+        const [isLoadingTickets, setIsLoadingTickets] = useState(true);
+        const [winningNumbers, setWinningNumbers] = useState([]);
+        const [isLoadingResults, setIsLoadingResults] = useState(true);
+
+        useEffect(() => {
+          const fetchResults = async () => {
+            try {
+              const results = await mockFetchResultsAPI();
+              setWinningNumbers(results);
+            } catch (error) {
+              console.error("Failed to fetch winning numbers:", error);
+            } finally {
+              setIsLoadingResults(false);
+            }
+          };
+          fetchResults();
+          const intervalId = setInterval(fetchResults, 30000);
+          return () => clearInterval(intervalId);
+        }, []);
+
+        useEffect(() => {
+          const fetchUserTickets = async () => {
+            setIsLoadingTickets(true);
+            try {
+                const userTickets = await supabaseApi.getTicketsForUser(user.username);
+                setTickets(userTickets);
+            } catch (err) {
+                console.error("Failed to fetch tickets:", err);
+            } finally {
+                setIsLoadingTickets(false);
+            }
+          };
+          fetchUserTickets();
+        }, [user.username]);
+
+        const calculateWinnings = useCallback((bet, selectedLotteries) => {
+          let winnings = 0;
+          if (winningNumbers.length === 0) return 0;
+          const betDate = new Date().toISOString().split('T')[0];
+          Object.entries(selectedLotteries).forEach(([drawTime, lotteryIds]) => {
+            lotteryIds.forEach(lotteryId => {
+              const winningEntry = winningNumbers.find(wn => 
+                  wn.date.startsWith(betDate.substring(0,4)) &&
+                  wn.lotteryId === lotteryId &&
+                  wn.drawTime === drawTime &&
+                  (bet.number.endsWith(wn.number.slice(-bet.number.length))) &&
+                  (bet.position.includes('-') ? (
+                      parseInt(wn.position.toString()) >= parseInt(bet.position.split('-')[0]) &&
+                      parseInt(wn.position.toString()) <= parseInt(bet.position.split('-')[1])
+                  ) : wn.position === parseInt(bet.position))
+              );
+              if (winningEntry) {
+                if (bet.number.length === 2) winnings += bet.amount * 7;
+                if (bet.number.length === 3) winnings += bet.amount * 60;
+                if (bet.number.length === 4) winnings += bet.amount * 350;
+              }
+            });
+          });
+          return winnings;
+        }, [winningNumbers]);
+
+        const addTicket = useCallback(async (bets, selectedLotteries) => {
+          const uniqueLotteryIdsPerTime = {};
+            Object.entries(selectedLotteries).forEach(([time, ids]) => {
+                uniqueLotteryIdsPerTime[time] = [...new Set(ids)];
+            });
+          const totalAmount = bets.reduce((sum, bet) => sum + bet.amount, 0) * Object.values(uniqueLotteryIdsPerTime).flat().length;
+          let totalWinnings = 0;
+          bets.forEach(bet => {
+              totalWinnings += calculateWinnings(bet, uniqueLotteryIdsPerTime);
+          });
+          const ticketData = {
+            username: user.username,
+            bets,
+            selectedLotteries: uniqueLotteryIdsPerTime,
+            totalAmount,
+            isVoid: false,
+            isPaid: false,
+            winnings: totalWinnings,
+          };
+          const newTicket = await supabaseApi.createTicket(user.username, ticketData);
+          setTickets(prevTickets => [...prevTickets, newTicket]);
+          return newTicket;
+        }, [calculateWinnings, user.username]);
+
+        const deleteTicket = useCallback(async (ticketId) => {
+          const result = await supabaseApi.deleteTicket(user.username, ticketId);
+          if (result.success) {
+            setTickets(prevTickets => prevTickets.filter(ticket => ticket.id !== ticketId));
+          }
+          return result;
+        }, [user.username]);
+        
+        const getLastTicketBets = useCallback(() => {
+          if (tickets.length === 0) return [];
+          const lastValidTicket = [...tickets].reverse().find(t => !t.isVoid);
+          return lastValidTicket ? lastValidTicket.bets : [];
+        }, [tickets]);
+
+        const value = useMemo(() => ({
+          tickets,
+          isLoadingTickets,
+          winningNumbers,
+          isLoadingResults,
+          addTicket,
+          deleteTicket,
+          getLastTicketBets
+        }), [tickets, isLoadingTickets, winningNumbers, isLoadingResults, addTicket, deleteTicket, getLastTicketBets]);
+
+        return (
+          <AppContext.Provider value={value}>
+            {children}
+          </AppContext.Provider>
+        );
+      };
+
+      const useAppContext = () => {
+        const context = useContext(AppContext);
+        if (context === undefined) {
+          throw new Error('useAppContext must be used within an AppProvider');
+        }
+        return context;
+      };
+      
+      // --- From components/icons ---
+      const PrintIcon = () => (
+        <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+        </svg>
+      );
+      const TrashIcon = () => (
+        <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+        </svg>
+      );
+      const RepeatIcon = () => (
+          <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h5M20 20v-5h-5" />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 4L8.121 15.879a3 3 0 00-4.242 0L4 16m16-12h-5m5 0v5" />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 20l11.879-11.879a3 3 0 014.242 0L20 8m-16 12h5m-5 0v-5" />
+          </svg>
+      );
+      const UserIcon = ({ className }) => (
+        <svg xmlns="http://www.w3.org/2000/svg" className={className || "h-5 w-5"} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+        </svg>
+      );
+      const LogoutIcon = () => (
+        <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+        </svg>
+      );
+      const SpinnerIcon = () => (
+        <svg className="animate-spin h-5 w-5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+        </svg>
+      );
+      const CameraIcon = () => (
+        <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+          <path strokeLinecap="round" strokeLinejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+        </svg>
+      );
+      const DownloadIcon = () => (
+        <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+        </svg>
+      );
+      const UploadIcon = () => (
+        <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+        </svg>
+      );
+      
+      // --- From components/TicketModal.tsx ---
+      const TicketModal = ({ ticket, onClose }) => {
+        const handlePrint = useCallback(() => {
+          setTimeout(() => window.print(), 100);
+        }, []);
+
+        useEffect(() => {
+          if(ticket) {
+            handlePrint();
+          }
+        }, [ticket, handlePrint]);
+
+        const getDrawName = (time) => {
+          const draw = DRAW_TIMES.find(dt => dt.time === time);
+          return draw ? draw.name : time;
+        };
+        const allLotteries = [...new Set(Object.values(ticket.selectedLotteries).flat())].join(', ');
+        const allDraws = Object.keys(ticket.selectedLotteries).map(time => getDrawName(time)).join(', ');
+        return (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50 print:bg-transparent print:items-start">
+            <div className="bg-white rounded-lg shadow-xl w-full max-w-sm p-4 print:shadow-none print:rounded-none print:p-0">
+              <div id="printable-ticket" className="font-mono text-xs text-black bg-white p-2">
+                  <div className="text-center border-b border-dashed border-black pb-2 mb-2">
+                      <h2 className="font-bold text-sm">QUINIELA AGENCIA</h2>
+                      <p>Usuario: {ticket.username}</p>
+                      <p>Ticket: {formatTicketNumber(ticket.id)}</p>
+                      <p>Fecha: {formatDateShort(ticket.createdAt)} {formatTime(ticket.createdAt)}</p>
+                  </div>
+                  <div className="mb-2">
+                      <p><span className="font-bold">Loterias:</span> {allLotteries}</p>
+                      <p><span className="font-bold">Sorteos:</span> {allDraws}</p>
+                  </div>
+                  <table className="w-full border-collapse">
+                      <thead>
+                          <tr className="border-t border-b border-dashed border-black text-black">
+                              <th className="text-left p-1">Num</th>
+                              <th className="text-left p-1">Pos</th>
+                              <th className="text-right p-1">Importe</th>
+                          </tr>
+                      </thead>
+                      <tbody>
+                          {ticket.bets.map(bet => (
+                              <tr key={bet.id} className="text-black">
+                                  <td className="p-1">{formatBetNumber(bet.number)}</td>
+                                  <td className="p-1">{bet.position}</td>
+                                  <td className="text-right p-1">{bet.amount.toFixed(2)}</td>
+                              </tr>
+                          ))}
+                      </tbody>
+                  </table>
+                  <div className="border-t border-dashed border-black mt-2 pt-2 text-right">
+                      <p className="font-bold text-sm">TOTAL: {formatCurrency(ticket.totalAmount)}</p>
+                  </div>
+                   <div className="text-center mt-2 pt-2 border-t border-dashed border-black">
+                      <p className="font-bold text-sm">SUERTE!!!</p>
+                  </div>
+              </div>
+              <div className="mt-4 flex justify-end gap-2 print:hidden">
+                  <button onClick={onClose} className="px-4 py-2 bg-gray-300 rounded-md hover:bg-gray-400">Cerrar</button>
+                  <button onClick={handlePrint} className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700">Imprimir</button>
+              </div>
+            </div>
+          </div>
+        );
+      };
+      
+      // --- From components/BettingPage.tsx ---
+      const BettingPage = () => {
+        const { addTicket, getLastTicketBets } = useAppContext();
+        const currentTime = useClock();
+        const [selectedLotteries, setSelectedLotteries] = useState({});
+        const [currentBets, setCurrentBets] = useState([]);
+        const [betType, setBetType] = useState(BetType.QUINIELA);
+        const [number, setNumber] = useState('');
+        const [position, setPosition] = useState('');
+        const [amount, setAmount] = useState('');
+        const [isRedoblonaOutside, setIsRedoblonaOutside] = useState(false);
+        const [generatedTicket, setGeneratedTicket] = useState(null);
+        const [focusedInput, setFocusedInput] = useState('number');
+        const [isFinalizing, setIsFinalizing] = useState(false);
+        const numberInputRef = useRef(null);
+        const positionInputRef = useRef(null);
+        const amountInputRef = useRef(null);
+        
+        // --- Grid constants ---
+        const GRID_HEADERS = ['NAC', 'CHA', 'NQN', 'Rio', 'San', 'JUJ', 'FOR', 'SAN', 'PRO', 'MZA', 'CTE', 'SFE', 'COR', 'RIO', 'MIS', 'Tuc', 'Sal', 'ORO'];
+        const GRID_TIMES = [
+            '10:15', '10:30', '11:30', '12:00', '12:15', '14:00', '14:30',
+            '15:00', '17:30', '18:00', '19:30', '19:45', '21:00', '21:15', '22:00'
+        ];
+        const ACTIVE_CELLS = {
+          "10:15": [ "NAC", "CHA", "NQN", "RIO", "SAN", "JUJ", "FOR", "PRO", "MZA", "CTE", "SFE" ],
+          "10:30": [ "TUC" ],
+          "11:30": [ "MIS" ],
+          "12:00": [ "CHA", "NQN", "RIO", "SAN", "JUJ", "FOR", "PRO", "MZA", "CTE", "SFE", "COR", "MIS", "TUC", "NAC", "SAL" ],
+          "12:15": [ "TUC" ],
+          "14:00": [ "MIS" ],
+          "14:30": [ "JUJ", "PRO" ],
+          "15:00": [ "SAL" ],
+          "17:30": [ "NAC", "CHA", "NQN", "RIO", "SAN", "JUJ", "PRO", "MZA", "CTE", "SFE", "COR", "MIS" ],
+          "18:00": [ "SAL", "ORO" ],
+          "19:30": [ "NAC", "CHA", "NQN", "RIO", "SAN", "JUJ", "FOR", "PRO", "MZA", "CTE", "SFE", "COR", "MIS" ],
+          "19:45": [ "SAL" ],
+          "21:00": [ "CHA", "NQN", "RIO", "PRO", "MZA", "CTE", "SFE", "COR", "MIS" ],
+          "22:00": [ "SAL", "ORO" ],
+          "21:15": [ "NAC", "JUJ" ]
+        };
+
+        const nonWorkingDayInfo = useMemo(() => {
+            const today = new Date(currentTime);
+            
+            // Check for opening time (8:00 AM)
+            if (today.getHours() < 8) {
+                return { isDisabled: true, reason: 'Las cargas abren a las 08:00 hs' };
+            }
+
+            // Check for Sunday
+            if (today.getDay() === 0) {
+                return { isDisabled: true, reason: 'Domingo' };
+            }
+
+            // Check for Holiday
+            const todayStr = today.toISOString().split('T')[0]; // Format as YYYY-MM-DD
+            const holiday = HOLIDAYS_2025.find(h => h.date === todayStr);
+            if (holiday) {
+                return { isDisabled: true, reason: `Feriado: ${holiday.name}` };
+            }
+            
+            return { isDisabled: false, reason: '' };
+        }, [currentTime]);
+    
+        const isBettingDisabled = nonWorkingDayInfo.isDisabled;
+
+        const getLotteryIdFromHeader = (header) => {
+            const mapping = {'Rio': 'RIO', 'San': 'SAN', 'Tuc': 'TUC', 'Sal': 'SAL'};
+            return mapping[header] || header.toUpperCase();
+        };
+
+        const handleLotteryToggle = (time, lotteryId) => {
+          setSelectedLotteries(prev => {
+            const newSelection = { ...prev };
+            const timeSelection = newSelection[time] || [];
+            if (timeSelection.includes(lotteryId)) {
+              newSelection[time] = timeSelection.filter(lId => lId !== lotteryId);
+            } else {
+              newSelection[time] = [...timeSelection, lotteryId];
+            }
+            if (newSelection[time].length === 0) {
+              delete newSelection[time];
+            }
+            return newSelection;
+          });
+        };
+        
+        const handleSelectAllForTime = (time) => {
+            const allLotteryIdsForTime = ACTIVE_CELLS[time] || [];
+            if (allLotteryIdsForTime.length === 0) return;
+
+            const currentSelectionForTime = selectedLotteries[time] || [];
+            const isAllSelected = allLotteryIdsForTime.every(id => currentSelectionForTime.includes(id));
+
+            setSelectedLotteries(prev => {
+                const newSelection = {...prev};
+                if(isAllSelected) {
+                    delete newSelection[time];
+                } else {
+                    newSelection[time] = [...allLotteryIdsForTime];
+                }
+                return newSelection;
+            });
+        };
+
+        const handleSelectAllForColumn = (colIndex) => {
+            const lotteryId = getLotteryIdFromHeader(GRID_HEADERS[colIndex]);
+            const timeString = currentTime.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+            
+            const allRelevantTimesForColumn = GRID_TIMES.filter(time => ACTIVE_CELLS[time]?.includes(lotteryId));
+            const activeRelevantTimes = allRelevantTimesForColumn.filter(time => time >= timeString);
+
+            if (activeRelevantTimes.length === 0) return;
+
+            const isAllSelected = activeRelevantTimes.every(time => selectedLotteries[time]?.includes(lotteryId));
+            
+            setSelectedLotteries(prev => {
+                const newSelection = JSON.parse(JSON.stringify(prev));
+                activeRelevantTimes.forEach(time => {
+                    let timeSelection = newSelection[time] ? [...newSelection[time]] : [];
+                    if (isAllSelected) {
+                        timeSelection = timeSelection.filter(id => id !== lotteryId);
+                    } else if (!timeSelection.includes(lotteryId)) {
+                        timeSelection.push(lotteryId);
+                    }
+                    if (timeSelection.length > 0) {
+                        newSelection[time] = timeSelection;
+                    } else {
+                        delete newSelection[time];
+                    }
+                });
+                return newSelection;
+            });
+        };
+
+        const handleSelectAll = () => {
+            const timeString = currentTime.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+            const activeTimes = GRID_TIMES.filter(time => time >= timeString);
+
+            const isAllSelected = activeTimes.every(time => {
+                const requiredIds = ACTIVE_CELLS[time] || [];
+                if (requiredIds.length === 0) return true;
+                const selectedIds = selectedLotteries[time] || [];
+                return requiredIds.every(id => selectedIds.includes(id));
+            });
+            
+            if (isAllSelected) {
+                setSelectedLotteries({});
+            } else {
+                const newFullSelection = {};
+                activeTimes.forEach(time => {
+                    if (ACTIVE_CELLS[time] && ACTIVE_CELLS[time].length > 0) {
+                        newFullSelection[time] = [...ACTIVE_CELLS[time]];
+                    }
+                });
+                setSelectedLotteries(newFullSelection);
+            }
+        };
+
+        
+        const clearBetForm = useCallback(() => {
+          setNumber('');
+          setPosition('');
+          setAmount('');
+          setIsRedoblonaOutside(false);
+          setFocusedInput('number');
+          numberInputRef.current?.focus();
+        }, []);
+        
+        const handleAddBet = useCallback(() => {
+          const parsedAmount = parseFloat(amount);
+          if (!number || !position || !amount || isNaN(parsedAmount) || parsedAmount <= 0) {
+            alert("Por favor, complete todos los campos de la apuesta con valores válidos.");
+            return;
+          }
+          const newBet = {
+            id: crypto.randomUUID(),
+            type: betType,
+            number,
+            position,
+            amount: parsedAmount,
+            isRedoblonaOutside: betType === BetType.REDOBLONA ? isRedoblonaOutside : undefined,
+          };
+          setCurrentBets(prev => [...prev, newBet]);
+          clearBetForm();
+        }, [number, position, amount, betType, isRedoblonaOutside, clearBetForm]);
+        
+        const lastEligibleBetForBajar = useMemo(() => {
+          for (let i = currentBets.length - 1; i >= 0; i--) {
+            const bet = currentBets[i];
+            if ((bet.number.length === 3 || bet.number.length === 4) && !bet.isBajado) {
+              return bet;
+            }
+          }
+          return null;
+        }, [currentBets]);
+        
+        const handleBajar = useCallback(() => {
+            if (!lastEligibleBetForBajar) return;
+            const betId = lastEligibleBetForBajar.id;
+            setCurrentBets(prev => {
+                const betToBajar = prev.find(b => b.id === betId);
+                if (!betToBajar) return prev; 
+                const newBet = {
+                    id: crypto.randomUUID(),
+                    type: betToBajar.type,
+                    number: betToBajar.number.slice(1),
+                    position: betToBajar.position,
+                    amount: betToBajar.amount,
+                    isRedoblonaOutside: betToBajar.isRedoblonaOutside,
+                };
+                const updatedList = prev.map(b => b.id === betId ? { ...b, isBajado: true } : b);
+                const originalIndex = updatedList.findIndex(b => b.id === betId);
+                if (originalIndex !== -1) {
+                    updatedList.splice(originalIndex + 1, 0, newBet);
+                }
+                return updatedList;
+            });
+        }, [lastEligibleBetForBajar, setCurrentBets]);
+        
+        const handleKeyDown = (e) => {
+          if (e.key === 'Enter' || e.key === 'Tab') {
+              e.preventDefault();
+              if (e.currentTarget === numberInputRef.current) {
+                  positionInputRef.current?.focus();
+              } else if (e.currentTarget === positionInputRef.current) {
+                  amountInputRef.current?.focus();
+              } else if (e.currentTarget === amountInputRef.current) {
+                  handleAddBet();
+              }
+          }
+        };
+
+        const handleCloseTicketModal = useCallback(() => {
+          setGeneratedTicket(null);
+          setCurrentBets([]);
+          setSelectedLotteries({});
+          clearBetForm();
+        }, [clearBetForm]);
+        
+        const handleFinalize = async () => {
+          if (currentBets.length === 0) {
+            alert("No hay apuestas para finalizar.");
+            return;
+          }
+          if (Object.keys(selectedLotteries).length === 0) {
+            alert("Falta poner lotería.");
+            return;
+          }
+          setIsFinalizing(true);
+          try {
+            const ticket = await addTicket(currentBets, selectedLotteries);
+            setGeneratedTicket(ticket);
+          } catch (error) {
+            console.error("Failed to finalize ticket:", error);
+            alert("Hubo un error al crear el ticket. Inténtelo de nuevo.");
+          } finally {
+            setIsFinalizing(false);
+          }
+        };
+        
+        const handleRepeatLast = () => {
+          const lastBets = getLastTicketBets();
+          if (lastBets.length > 0) {
+              setCurrentBets(lastBets);
+          } else {
+              alert("No hay jugadas anteriores para repetir.");
+          }
+        };
+        
+        const totalLotteriesSelected = Object.values(selectedLotteries).flatMap(ids => [...new Set(ids)]).length;
+        const subtotal = currentBets.reduce((sum, bet) => sum + bet.amount, 0);
+        const totalAmount = subtotal * totalLotteriesSelected;
+        const isFinalizeDisabled = currentBets.length === 0 || totalLotteriesSelected === 0;
+
+        const nowTimeString = currentTime.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            {generatedTicket && <TicketModal ticket={generatedTicket} onClose={handleCloseTicketModal} />}
+            <div className="lg:col-span-2 relative">
+              {isBettingDisabled && (
+                  <div className="absolute inset-0 bg-black/70 rounded-lg z-10 flex flex-col items-center justify-center text-white text-center p-4">
+                      <svg xmlns="http://www.w3.org/2000/svg" className="h-16 w-16 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                      <h3 className="text-2xl font-bold">Cargas Deshabilitadas</h3>
+                      <p className="text-lg mt-2">{nonWorkingDayInfo.reason}</p>
+                  </div>
+              )}
+              <div className={`bg-[#2d3748] p-4 rounded-lg shadow-md font-mono text-sm text-white/90 ${isBettingDisabled ? 'opacity-40' : ''}`}>
+                  <div 
+                      className="grid gap-x-1 gap-y-2 items-center" 
+                      style={{ 
+                          gridTemplateColumns: 'auto repeat(18, minmax(0, 1fr))',
+                      }}
+                  >
+                      {/* Header Row */}
+                      <div className="text-left pl-1 text-xs font-bold cursor-pointer hover:text-blue-300" onClick={!isBettingDisabled ? handleSelectAll : undefined}>Todos</div>
+                      {GRID_HEADERS.map((header, colIndex) => (
+                          <div key={header + colIndex} className="text-center text-xs font-bold cursor-pointer hover:text-blue-300" onClick={() => !isBettingDisabled && handleSelectAllForColumn(colIndex)}>
+                              {header}
+                          </div>
+                      ))}
+
+                      {/* Data Rows */}
+                      {GRID_TIMES.map(time => {
+                        const isExpired = time < nowTimeString;
+                        return (
+                          <React.Fragment key={time}>
+                              <div 
+                                className={`text-left pl-1 font-bold flex items-center ${isExpired || isBettingDisabled ? 'line-through text-gray-500/50 cursor-not-allowed' : 'cursor-pointer hover:text-blue-300'}`} 
+                                onClick={() => !isExpired && !isBettingDisabled && handleSelectAllForTime(time)}
+                              >
+                                {time}
+                              </div>
+                              {GRID_HEADERS.map((header, colIndex) => {
+                                  const lotteryId = getLotteryIdFromHeader(header);
+                                  const isActive = ACTIVE_CELLS[time]?.includes(lotteryId);
+
+                                  if (isActive) {
+                                      const isChecked = selectedLotteries[time]?.includes(lotteryId) || false;
+                                      const checkboxClasses = [
+                                        'custom-checkbox',
+                                        (isChecked && !isExpired && !isBettingDisabled) ? 'checked' : '',
+                                        (isExpired || isBettingDisabled) ? 'bg-gray-700 border-gray-600 cursor-not-allowed opacity-50' : ''
+                                      ].filter(Boolean).join(' ');
+
+                                      return (
+                                          <div key={`${time}-${header}-${colIndex}`} className="flex justify-center items-center">
+                                              <div 
+                                                  className={checkboxClasses}
+                                                  onClick={() => !isExpired && !isBettingDisabled && handleLotteryToggle(time, lotteryId)}
+                                              />
+                                          </div>
+                                      );
+                                  } else {
+                                      return <div key={`${time}-${header}-${colIndex}`} />;
+                                  }
+                              })}
+                          </React.Fragment>
+                        );
+                      })}
+                  </div>
+              </div>
+            </div>
+            <div className="bg-white p-4 rounded-lg shadow-md flex flex-col">
+              <h2 className="text-xl font-bold mb-3 border-b pb-2">Jugadas</h2>
+              <div className="flex border rounded-md mb-4 bg-gray-100 p-1">
+                  <button onClick={() => setBetType(BetType.QUINIELA)} className={`flex-1 py-2 rounded-md transition ${betType === BetType.QUINIELA ? 'bg-blue-600 text-white shadow' : 'text-blue-600 hover:bg-gray-200'}`} disabled={isBettingDisabled}>Quiniela</button>
+                  <button onClick={() => setBetType(BetType.REDOBLONA)} className={`flex-1 py-2 rounded-md transition ${betType === BetType.REDOBLONA ? 'bg-blue-600 text-white shadow' : 'text-blue-600 hover:bg-gray-200'}`} disabled={isBettingDisabled}>Redoblona</button>
+              </div>
+              <div className="bg-gray-50 border rounded-lg p-4 shadow-inner space-y-4">
+                <div className="flex items-end gap-3">
+                    <div className={`flex-1 transition-all duration-300 ${focusedInput === 'number' ? 'transform scale-105' : 'opacity-75'}`}>
+                        <label htmlFor="bet-number" className="block text-xs font-medium text-gray-700 mb-1">Número (2-4 cifras)</label>
+                        <input 
+                            id="bet-number"
+                            ref={numberInputRef} 
+                            onKeyDown={handleKeyDown} 
+                            type="number" 
+                            value={number} 
+                            onChange={e => setNumber(e.target.value.slice(0,4))} 
+                            onFocus={() => setFocusedInput('number')}
+                            className="w-full p-3 border-2 rounded-md text-lg font-mono focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:bg-gray-200"
+                            placeholder="1234"
+                            disabled={isBettingDisabled}
+                        />
+                    </div>
+                    <div className={`flex-1 transition-all duration-300 ${focusedInput === 'position' ? 'transform scale-105' : 'opacity-75'}`}>
+                        <label htmlFor="bet-position" className="block text-xs font-medium text-gray-700 mb-1">Posición (ej: 1, 1-10)</label>
+                        <input 
+                            id="bet-position"
+                            ref={positionInputRef} 
+                            onKeyDown={handleKeyDown} 
+                            type="text" 
+                            value={position} 
+                            onChange={e => setPosition(e.target.value)} 
+                            onFocus={() => setFocusedInput('position')}
+                            className="w-full p-3 border-2 rounded-md text-lg font-mono focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:bg-gray-200"
+                            placeholder="1-10"
+                            disabled={isBettingDisabled}
+                        />
+                    </div>
+                    <div className={`flex-1 transition-all duration-300 ${focusedInput === 'amount' ? 'transform scale-105' : 'opacity-75'}`}>
+                        <label htmlFor="bet-amount" className="block text-xs font-medium text-gray-700 mb-1">Importe</label>
+                        <div className="relative">
+                           <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-gray-500 text-lg">$</span>
+                           <input 
+                                id="bet-amount"
+                                ref={amountInputRef} 
+                                onKeyDown={handleKeyDown} 
+                                type="number" 
+                                value={amount} 
+                                onChange={e => setAmount(e.target.value)} 
+                                onFocus={() => setFocusedInput('amount')}
+                                className="w-full p-3 pl-8 border-2 rounded-md text-lg font-mono focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:bg-gray-200"
+                                placeholder="100"
+                                disabled={isBettingDisabled}
+                           />
+                        </div>
+                    </div>
+                </div>
+                {betType === BetType.REDOBLONA && (
+                  <div className="flex items-center pl-1 pt-2">
+                    <input type="checkbox" id="porAfuera" checked={isRedoblonaOutside} onChange={e => setIsRedoblonaOutside(e.target.checked)} className="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500" disabled={isBettingDisabled}/>
+                    <label htmlFor="porAfuera" className="ml-2 block text-sm text-black">Por Afuera</label>
+                  </div>
+                )}
+              </div>
+              <div className="mt-4 space-y-2">
+                  <button onClick={handleAddBet} className="w-full bg-blue-600 text-white py-2 rounded-md hover:bg-blue-700 transition font-semibold disabled:bg-gray-400" disabled={isBettingDisabled}>
+                      Agregar
+                  </button>
+                  <button 
+                      onClick={handleBajar} 
+                      disabled={!lastEligibleBetForBajar || isBettingDisabled}
+                      className="w-full bg-gray-600 text-white py-2 rounded-md hover:bg-gray-700 transition font-semibold disabled:bg-gray-400 disabled:cursor-not-allowed"
+                  >
+                      Bajar
+                  </button>
+              </div>
+              <div className="mt-4 border-t pt-4 flex-grow flex flex-col">
+                <h3 className="font-bold">Apuestas Pendientes</h3>
+                <div className="bg-gray-50 border rounded-md p-2 mt-2 flex-grow min-h-[150px] overflow-y-auto">
+                  {currentBets.length === 0 ? (
+                    <p className="text-black text-center pt-10">No hay apuestas cargadas</p>
+                  ) : (
+                    <ul className="divide-y divide-gray-200">
+                      {currentBets.map((bet) => (
+                        <li key={bet.id} className="py-2 px-1 flex justify-between items-center text-sm text-black hover:bg-gray-100 transition-colors">
+                            <div className="flex-grow flex items-center gap-2">
+                                <div>
+                                    <span className="font-semibold">{bet.number}</span> @ <span className="text-gray-600">{bet.position}</span>
+                                </div>
+                                {bet.isBajado && (
+                                    <span className="text-xs bg-green-200 text-green-800 px-2 py-0.5 rounded-full font-medium">Bajada</span>
+                                )}
+                            </div>
+                            <div className="font-mono text-right mr-4">${parseFloat(bet.amount.toString()).toFixed(2)}</div>
+                            <div className="flex items-center space-x-2 flex-shrink-0">
+                                <button onClick={() => setCurrentBets(p => p.filter(b => b.id !== bet.id))} className="text-red-500 hover:text-red-700 font-bold text-lg leading-none">×</button>
+                            </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+              <div className="mt-4 text-sm space-y-1">
+                  <div className="flex justify-between"><span>Subtotal Jugada:</span> <span className="font-mono font-semibold">${subtotal.toFixed(2)}</span></div>
+                  <div className="flex justify-between"><span>Loterías Seleccionadas:</span> <span className="font-mono font-semibold">x{totalLotteriesSelected}</span></div>
+                  <div className="flex justify-between text-lg font-bold border-t pt-1"><span>TOTAL:</span> <span className="font-mono">${totalAmount.toFixed(2)}</span></div>
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                  <button onClick={handleRepeatLast} className="bg-gray-500 text-white py-2 rounded-md hover:bg-gray-600 transition font-semibold flex items-center justify-center gap-2 disabled:bg-gray-400" disabled={isBettingDisabled}>
+                      <RepeatIcon /> Repetir
+                  </button>
+                  <button 
+                    onClick={handleFinalize} 
+                    disabled={isFinalizeDisabled || isFinalizing || isBettingDisabled}
+                    className={`col-span-1 text-white py-2 rounded-md transition font-bold text-lg flex justify-center items-center ${isFinalizeDisabled || isFinalizing || isBettingDisabled ? 'bg-gray-400 cursor-not-allowed' : 'bg-green-600 hover:bg-green-700'}`}
+                  >
+                      {isFinalizing ? <SpinnerIcon /> : 'Finalizar'}
+                  </button>
+              </div>
+            </div>
+          </div>
+        );
+      };
+      
+      // --- From components/ReportsPage.tsx ---
+      const ReportsPage = () => {
+          const { tickets, deleteTicket, isLoadingTickets } = useAppContext();
+          const [view, setView] = useState('movements');
+          const [filterDate, setFilterDate] = useState(new Date().toISOString().split('T')[0]);
+          const [ticketToReplay, setTicketToReplay] = useState(null);
+          const [isDeleting, setIsDeleting] = useState(null);
+          
+          const handleDeleteTicket = async (ticketId) => {
+              if (window.confirm(`¿Está seguro de que desea eliminar el ticket N° ${formatTicketNumber(ticketId)}? Esta acción no se puede deshacer.`)) {
+                  setIsDeleting(ticketId);
+                  try {
+                      await deleteTicket(ticketId);
+                  } catch (error) {
+                      console.error("Failed to delete ticket:", error);
+                      alert("Error al eliminar el ticket.");
+                  } finally {
+                      setIsDeleting(null);
+                  }
+              }
+          };
+          
+          const filteredTickets = useMemo(() => {
+              if (!tickets) return [];
+              return tickets
+                  .filter(ticket => formatDateShort(ticket.createdAt).split('/').reverse().join('-') === filterDate)
+                  .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+          }, [tickets, filterDate]);
+          
+          const totalRecaudado = useMemo(() => {
+              if (!filteredTickets) return 0;
+              return filteredTickets.reduce((sum, ticket) => sum + (ticket.isVoid ? 0 : ticket.totalAmount), 0);
+          }, [filteredTickets]);
+          
+          const totalAciertos = useMemo(() => {
+              if (!filteredTickets) return 0;
+              return filteredTickets.reduce((sum, ticket) => sum + (ticket.isVoid ? 0 : ticket.winnings), 0);
+          }, [filteredTickets]);
+          
+          const winningTickets = useMemo(() => {
+              if (!filteredTickets) return [];
+              return filteredTickets.filter(ticket => !ticket.isVoid && ticket.winnings > 0);
+          }, [filteredTickets]);
+          
+          const MovementsReport = () => (
+              <div>
+                  <div className="mb-4 text-center">
+                      <p className="text-black">Total Recaudado para el {formatDateShort(new Date(filterDate.replace(/-/g, '/')))}</p>
+                      <p className="text-3xl font-bold text-black">{formatCurrency(totalRecaudado)}</p>
+                  </div>
+                  <div className="overflow-x-auto">
+                      <table className="w-full text-sm text-left">
+                          <thead className="bg-gray-200">
+                              <tr>
+                                  <th className="p-2 text-black">Hora</th>
+                                  <th className="p-2 text-black">Ticket</th>
+                                  <th className="p-2 text-black">Apu</th>
+                                  <th className="p-2 text-black">Lot</th>
+                                  <th className="p-2 text-black">Pago</th>
+                                  <th className="p-2 text-right text-black">Importe</th>
+                                  <th className="p-2 text-center text-black">Acciones</th>
+                              </tr>
+                          </thead>
+                          <tbody className="bg-white divide-y">
+                              {isLoadingTickets ? (
+                                <tr>
+                                  <td colSpan="7" className="text-center p-8">
+                                    <div className="flex justify-center items-center gap-2 text-black">
+                                      <SpinnerIcon /> Cargando movimientos...
+                                    </div>
+                                  </td>
+                                </tr>
+                              ) : filteredTickets.length > 0 ? (
+                                  filteredTickets.map(ticket => (
+                                      <tr key={ticket.id} className="text-black">
+                                          <td className="p-2 font-mono">{formatTime(ticket.createdAt)}</td>
+                                          <td className="p-2 font-mono">{formatTicketNumber(ticket.id)}</td>
+                                          <td className="p-2">{ticket.bets.length}</td>
+                                          <td className="p-2">{Object.values(ticket.selectedLotteries).flat().length}</td>
+                                          <td className="p-2">{ticket.isPaid ? 'Si' : 'No'}</td>
+                                          <td className="p-2 text-right font-mono">{formatCurrency(ticket.totalAmount)}</td>
+                                          <td className="p-2">
+                                              <div className="flex justify-center items-center gap-2">
+                                                  <button onClick={() => setTicketToReplay(ticket)} className="text-blue-600 hover:text-blue-800 disabled:text-gray-300" disabled={ticket.isVoid}><PrintIcon /></button>
+                                                  <button onClick={() => handleDeleteTicket(ticket.id)} className="text-red-600 hover:text-red-800 w-5 h-5 flex items-center justify-center" disabled={isDeleting === ticket.id}>
+                                                      {isDeleting === ticket.id ? <SpinnerIcon /> : <TrashIcon />}
+                                                  </button>
+                                              </div>
+                                          </td>
+                                      </tr>
+                                  ))
+                              ) : (
+                                <tr><td colSpan="7"><p className="text-center p-4 bg-white text-black">No se encontraron tickets para la fecha seleccionada.</p></td></tr>
+                              )}
+                          </tbody>
+                      </table>
+                  </div>
+              </div>
+          );
+          
+          const WinningsReport = () => (
+              <div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4 text-center">
+                      <div className="bg-blue-50 p-3 rounded-md">
+                          <p className="text-black">Recaudado Jugadas</p>
+                          <p className="text-2xl font-bold text-black">{formatCurrency(totalRecaudado)}</p>
+                      </div>
+                       <div className="bg-green-50 p-3 rounded-md">
+                          <p className="text-black">Aciertos Jugadas</p>
+                          <p className="text-2xl font-bold text-black">{formatCurrency(totalAciertos)}</p>
+                      </div>
+                  </div>
+                   <div className="overflow-x-auto">
+                      <table className="w-full text-sm text-left">
+                          <thead className="bg-gray-200">
+                              <tr>
+                                  <th className="p-2 text-black">Ticket</th>
+                                  <th className="p-2 text-black">Loterías</th>
+                                  <th className="p-2 text-black">Número</th>
+                                  <th className="p-2 text-black">Posición</th>
+                                  <th className="p-2 text-right text-black">Importe Orig.</th>
+                                  <th className="p-2 text-right text-black">Acierto</th>
+                              </tr>
+                          </thead>
+                          <tbody className="bg-white divide-y">
+                             {winningTickets.map(ticket => (
+                                 <tr key={ticket.id}>
+                                      <td className="p-2 font-mono">{formatTicketNumber(ticket.id)}</td>
+                                      <td className="p-2">{Object.values(ticket.selectedLotteries).flat().join(', ')}</td>
+                                      <td className="p-2 font-bold">{ticket.bets.map(b => formatBetNumber(b.number)).join(', ')}</td>
+                                      <td className="p-2">{ticket.bets.map(b => b.position).join(', ')}</td>
+                                      <td className="p-2 text-right font-mono">{formatCurrency(ticket.totalAmount)}</td>
+                                      <td className="p-2 text-right font-mono font-bold text-black">{formatCurrency(ticket.winnings)}</td>
+                                 </tr>
+                             ))}
+                          </tbody>
+                      </table>
+                       {winningTickets.length === 0 && <p className="text-center p-4 bg-white text-black">No se encontraron aciertos para la fecha seleccionada.</p>}
+                  </div>
+              </div>
+          );
+          
+          return (
+              <div className="bg-white p-4 rounded-lg shadow-md">
+                  {ticketToReplay && <TicketModal ticket={ticketToReplay} onClose={() => setTicketToReplay(null)} />}
+                  <div className="flex flex-col sm:flex-row justify-between items-center mb-4 border-b pb-4 gap-4">
+                      <h2 className="text-xl font-bold text-black">Reportes</h2>
+                      <div className="flex items-center gap-4">
+                          <label htmlFor="filterDate" className="font-medium text-black">Buscar por Fecha:</label>
+                          <input 
+                              type="date" 
+                              id="filterDate" 
+                              value={filterDate} 
+                              onChange={e => setFilterDate(e.target.value)}
+                              className="p-2 border rounded-md"
+                          />
+                      </div>
+                  </div>
+                  <div className="flex border rounded-md mb-4 bg-gray-100 p-1">
+                      <button onClick={() => setView('movements')} className={`flex-1 py-2 rounded-md transition ${view === 'movements' ? 'bg-blue-600 text-white shadow' : 'hover:bg-gray-200'}`}>Movimientos/Ventas</button>
+                      <button onClick={() => setView('winnings')} className={`flex-1 py-2 rounded-md transition ${view === 'winnings' ? 'bg-blue-600 text-white shadow' : 'hover:bg-gray-200'}`}>Aciertos y Pagos</button>
+                  </div>
+                  {view === 'movements' ? <MovementsReport /> : <WinningsReport />}
+              </div>
+          );
+      };
+      
+      // --- From components/ResultsPage.tsx ---
+      const ResultsPage = () => {
+          const { tickets, winningNumbers, isLoadingResults } = useAppContext();
+          const [filterDate, setFilterDate] = useState(new Date().toISOString().split('T')[0]);
+          
+          const filteredWinningNumbers = useMemo(() => {
+              return winningNumbers.filter(wn => wn.date.startsWith(filterDate.substring(0,4)) && wn.date.endsWith(filterDate.substring(5)));
+          }, [winningNumbers, filterDate]);
+          
+          const filteredTickets = useMemo(() => {
+              if (!tickets) return [];
+              return tickets
+                  .filter(ticket => formatDateShort(ticket.createdAt).split('/').reverse().join('-') === filterDate)
+                  .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+          }, [tickets, filterDate]);
+          
+          const detailedHits = useMemo(() => {
+              const hits = [];
+              const winningTickets = filteredTickets.filter(ticket => !ticket.isVoid && ticket.winnings > 0);
+          
+              winningTickets.forEach(ticket => {
+                  ticket.bets.forEach(bet => {
+                      Object.entries(ticket.selectedLotteries).forEach(([drawTime, lotteryIds]) => {
+                          lotteryIds.forEach(lotteryId => {
+                              const winningEntry = filteredWinningNumbers.find(wn => 
+                                  wn.lotteryId === lotteryId &&
+                                  wn.drawTime === drawTime &&
+                                  (bet.number.endsWith(wn.number.slice(-bet.number.length))) &&
+                                  (
+                                      bet.position.includes('-') ? (
+                                          parseInt(wn.position.toString()) >= parseInt(bet.position.split('-')[0]) &&
+                                          parseInt(wn.position.toString()) <= parseInt(bet.position.split('-')[1])
+                                      ) : wn.position === parseInt(bet.position)
+                                  )
+                              );
+          
+                              if (winningEntry) {
+                                  let prize = 0;
+                                  if (bet.number.length === 2) prize = bet.amount * 7;
+                                  if (bet.number.length === 3) prize = bet.amount * 60;
+                                  if (bet.number.length === 4) prize = bet.amount * 350;
+                                  
+                                  if (prize > 0) {
+                                      hits.push({
+                                          ticketId: ticket.id,
+                                          bet: bet,
+                                          drawName: DRAW_TIMES.find(d => d.time === drawTime)?.name || drawTime,
+                                          lotteryId: lotteryId,
+                                          prize: prize,
+                                      });
+                                  }
+                              }
+                          });
+                      });
+                  });
+              });
+              return hits;
+          }, [filteredTickets, filteredWinningNumbers]);
+          
+          const resultsByDraw = useMemo(() => {
+              const grouped = filteredWinningNumbers.reduce((acc, wn) => {
+                  if (!acc[wn.drawTime]) acc[wn.drawTime] = {};
+                  if (!acc[wn.drawTime][wn.lotteryId]) acc[wn.drawTime][wn.lotteryId] = [];
+                  acc[wn.drawTime][wn.lotteryId].push(wn);
+                  return acc;
+              }, {});
+              
+              DRAW_TIMES.forEach(dt => {
+                  if (!grouped[dt.time]) {
+                      grouped[dt.time] = {};
+                  } else {
+                      Object.keys(grouped[dt.time]).forEach(lotteryId => {
+                          grouped[dt.time][lotteryId].sort((a, b) => a.position - b.position);
+                      });
+                  }
+              });
+              return grouped;
+          }, [filteredWinningNumbers]);
+          
+        return (
+          <div className="space-y-6">
+              <div className="bg-white p-4 rounded-lg shadow-md">
+                   <div className="flex flex-col sm:flex-row justify-between items-center mb-4 border-b pb-4 gap-4">
+                      <h2 className="text-xl font-bold text-black">Resultados y Aciertos</h2>
+                      <div className="flex items-center gap-4">
+                          <label htmlFor="filterDate" className="font-medium text-black">Buscar por Fecha:</label>
+                          <input 
+                              type="date" 
+                              id="filterDate" 
+                              value={filterDate} 
+                              onChange={e => setFilterDate(e.target.value)}
+                              className="p-2 border rounded-md"
+                          />
+                      </div>
+                  </div>
+              </div>
+              <div className="bg-white p-4 rounded-lg shadow-md">
+                <div className="flex items-center gap-3 mb-4 border-b pb-2">
+                    <h3 className="text-lg font-bold text-black">Resultados Oficiales - {formatDateShort(new Date(filterDate.replace(/-/g, '/')))}</h3>
+                    <span className="relative flex h-3 w-3">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500"></span>
+                    </span>
+                    <span className="text-red-500 text-sm font-semibold">EN VIVO</span>
+                </div>
+                {isLoadingResults ? (
+                    <div className="text-center py-10">
+                        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto"></div>
+                        <p className="mt-4 text-black font-semibold">Cargando resultados...</p>
+                    </div>
+                ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+                      {DRAW_TIMES.map(draw => (
+                        <div key={draw.time} className="border rounded-lg p-3 bg-gray-50">
+                          <h4 className="font-bold border-b pb-1 mb-2">{draw.name} <span className="text-gray-500 font-mono text-sm">({draw.time})</span></h4>
+                          {Object.keys(resultsByDraw[draw.time]).length > 0 ? (
+                            <div className="space-y-4">
+                              {Object.entries(resultsByDraw[draw.time]).map(([lotteryId, winners]) => (
+                                <div key={lotteryId}>
+                                  <h5 className="font-semibold text-blue-800 bg-blue-100 px-2 py-1 rounded text-center">{lotteryId}</h5>
+                                  <table className="w-full text-xs mt-1">
+                                    <tbody>
+                                      {winners.map(winner => (
+                                        <tr key={winner.position} className={`border-b last:border-b-0 ${winner.position === 1 ? 'bg-yellow-100' : ''}`}>
+                                          <td className="py-0.5 px-1 text-gray-600">{winner.position}°</td>
+                                          <td className="py-0.5 px-1 text-right font-mono font-bold text-black">{winner.number}</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-xs text-center text-gray-500 pt-4">Sorteo no disponible o pendiente.</p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                )}
+              </div>
+              <div className="bg-white p-4 rounded-lg shadow-md">
+                <h3 className="text-lg font-bold text-black mb-4 border-b pb-2">Aciertos de Jugadas</h3>
+                {detailedHits.length > 0 ? (
+                     <div className="overflow-x-auto">
+                        <table className="w-full text-sm text-left">
+                            <thead className="bg-gray-200">
+                                <tr>
+                                    <th className="p-2 text-black">Ticket</th>
+                                    <th className="p-2 text-black">Jugada Ganadora</th>
+                                    <th className="p-2 text-black">Detalle del Acierto</th>
+                                    <th className="p-2 text-right text-black">Premio</th>
+                                </tr>
+                            </thead>
+                            <tbody className="bg-white divide-y">
+                               {detailedHits.map((hit, index) => (
+                                   <tr key={index}>
+                                        <td className="p-2 font-mono">{formatTicketNumber(hit.ticketId)}</td>
+                                        <td className="p-2 font-bold">{`${formatBetNumber(hit.bet.number)} @ ${hit.bet.position}`}</td>
+                                        <td className="p-2 text-xs">{`${hit.drawName} (${hit.lotteryId})`}</td>
+                                        <td className="p-2 text-right font-mono font-bold text-green-600">{formatCurrency(hit.prize)}</td>
+                                   </tr>
+                               ))}
+                            </tbody>
+                        </table>
+                     </div>
+                ) : (
+                     <p className="text-center p-4 text-black">No se encontraron aciertos para la fecha seleccionada.</p>
+                )}
+              </div>
+              <div className="bg-white p-4 rounded-lg shadow-md">
+                <h3 className="text-lg font-bold text-black mb-4 border-b pb-2">Apuestas de Clientes del Día</h3>
+                 {filteredTickets.length > 0 ? (
+                     <div className="overflow-x-auto max-h-96">
+                        <table className="w-full text-sm text-left">
+                            <thead className="bg-gray-200 sticky top-0">
+                                <tr>
+                                    <th className="p-2 text-black">Hora</th>
+                                    <th className="p-2 text-black">Ticket</th>
+                                    <th className="p-2 text-right text-black">Importe</th>
+                                    <th className="p-2 text-black">Estado</th>
+                                </tr>
+                            </thead>
+                            <tbody className="bg-white divide-y">
+                                {filteredTickets.map(ticket => (
+                                    <tr key={ticket.id} className="text-black">
+                                        <td className="p-2 font-mono">{formatTime(ticket.createdAt)}</td>
+                                        <td className="p-2 font-mono">{formatTicketNumber(ticket.id)}</td>
+                                        <td className="p-2 text-right font-mono">{formatCurrency(ticket.totalAmount)}</td>
+                                        <td className="p-2">
+                                            {ticket.winnings > 0 ? 
+                                            <span className="font-semibold text-green-600">Premiado</span> : 
+                                            <span>Normal</span>}
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                     </div>
+                ) : (
+                    <p className="text-center p-4 text-black">No se encontraron apuestas para la fecha seleccionada.</p>
+                )}
+              </div>
+            </div>
+          );
+      };
+
+      // --- From components/ProfileModal.tsx ---
+      const ProfileModal = ({ onClose }) => {
+          const { currentUser, updateUser, logout } = useAuth();
+          const [username, setUsername] = useState(currentUser.username);
+          const [avatar, setAvatar] = useState(currentUser.avatar || null);
+          const [avatarPreview, setAvatarPreview] = useState(currentUser.avatar || null);
+          const [currentPassword, setCurrentPassword] = useState('');
+          const [newPassword, setNewPassword] = useState('');
+          const [confirmPassword, setConfirmPassword] = useState('');
+          const [message, setMessage] = useState({ type: '', text: '' });
+          const [isSaving, setIsSaving] = useState(false);
+          const fileInputRef = useRef(null);
+          const importInputRef = useRef(null);
+
+          const handleImageChange = (e) => {
+              const file = e.target.files[0];
+              if (file && file.type.startsWith('image/')) {
+                  const reader = new FileReader();
+                  reader.onloadend = () => {
+                      setAvatar(reader.result);
+                      setAvatarPreview(reader.result);
+                  };
+                  reader.readAsDataURL(file);
+              } else {
+                  setMessage({ type: 'error', text: 'Por favor, seleccione un archivo de imagen.' });
+              }
+          };
+      
+          const handleSubmit = async (e) => {
+              e.preventDefault();
+              setMessage({ type: '', text: '' });
+      
+              if (newPassword && newPassword !== confirmPassword) {
+                  setMessage({ type: 'error', text: 'Las nuevas contraseñas no coinciden.' });
+                  return;
+              }
+              if (newPassword && !currentPassword) {
+                  setMessage({ type: 'error', text: 'Debe ingresar su contraseña actual para cambiarla.' });
+                  return;
+              }
+      
+              const updates = { currentUsername: currentUser.username };
+      
+              let hasChanges = false;
+              if (username !== currentUser.username) {
+                  updates.newUsername = username;
+                  hasChanges = true;
+              }
+              if (newPassword) {
+                  updates.currentPassword = currentPassword;
+                  updates.newPassword = newPassword;
+                  hasChanges = true;
+              }
+              if (avatar !== currentUser.avatar) {
+                  updates.avatar = avatar;
+                  hasChanges = true;
+              }
+              
+              if (!hasChanges) {
+                  setMessage({ type: 'info', text: 'No se han realizado cambios.'});
+                  return;
+              }
+              
+              setIsSaving(true);
+              const result = await updateUser(updates);
+              setIsSaving(false);
+      
+              if (result.success) {
+                  setMessage({ type: 'success', text: result.message + (updates.newUsername ? ' Deberá iniciar sesión nuevamente.' : '') });
+                  setCurrentPassword('');
+                  setNewPassword('');
+                  setConfirmPassword('');
+                  if (updates.newUsername) {
+                      setTimeout(() => {
+                          onClose();
+                          logout();
+                      }, 2500);
+                  }
+              } else {
+                  setMessage({ type: 'error', text: result.message });
+              }
+          };
+
+          const handleExport = async () => {
+            try {
+              const data = await supabaseApi.exportAllData();
+              const jsonString = `data:text/json;charset=utf-8,${encodeURIComponent(JSON.stringify(data, null, 2))}`;
+              const link = document.createElement("a");
+              link.href = jsonString;
+              link.download = `quiniela_backup_${new Date().toISOString().split('T')[0]}.json`;
+              link.click();
+              setMessage({type: 'success', text: 'Datos exportados correctamente.'});
+            } catch(error) {
+              setMessage({type: 'error', text: 'Error al exportar los datos.'});
+              console.error(error);
+            }
+          };
+
+          const handleImport = (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            if (!window.confirm("¡ADVERTENCIA! Importar un archivo reemplazará todos los datos actuales (usuarios, tickets, etc.). ¿Está seguro de que desea continuar?")) {
+              e.target.value = ''; // Reset file input
+              return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = async (event) => {
+              try {
+                const data = JSON.parse(event.target.result);
+                await supabaseApi.importAllData(data);
+                setMessage({type: 'success', text: '¡Datos importados con éxito! La aplicación se recargará.'});
+                setTimeout(() => window.location.reload(), 2000);
+              } catch (error) {
+                setMessage({type: 'error', text: `Error al importar: ${error.message}`});
+                console.error(error);
+              } finally {
+                e.target.value = ''; // Reset file input
+              }
+            };
+            reader.readAsText(file);
+          };
+      
+          return (
+              <div onClick={onClose} className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-start pt-10 z-50 p-4 overflow-y-auto">
+                <div onClick={(e) => e.stopPropagation()} className="relative max-w-2xl w-full bg-white p-6 rounded-lg shadow-md max-h-[90vh] overflow-y-auto">
+                   <button 
+                      onClick={onClose} 
+                      className="absolute top-3 right-4 text-gray-400 hover:text-gray-600 text-3xl font-bold"
+                      aria-label="Cerrar"
+                    >
+                      &times;
+                    </button>
+                  <h2 className="text-2xl font-bold mb-6 border-b pb-4 text-black">Mi Cuenta</h2>
+                  <form onSubmit={handleSubmit} className="space-y-8">
+                      {/* --- Profile Info Section --- */}
+                      <div className="flex items-center gap-6">
+                           <div className="relative">
+                              {avatarPreview ? (
+                                  <img src={avatarPreview} alt="Avatar" className="w-24 h-24 rounded-full object-cover border-4 border-gray-200" />
+                              ) : (
+                                  <UserIcon className="w-24 h-24 text-gray-400 p-2 border-4 border-gray-200 rounded-full" />
+                              )}
+                              <button
+                                  type="button"
+                                  onClick={() => fileInputRef.current?.click()}
+                                  className="absolute -bottom-1 -right-1 bg-blue-600 text-white rounded-full p-2 hover:bg-blue-700 transition-transform duration-200 hover:scale-110 shadow"
+                                  aria-label="Cambiar foto"
+                               >
+                                  <CameraIcon />
+                              </button>
+                              <input
+                                  type="file"
+                                  ref={fileInputRef}
+                                  onChange={handleImageChange}
+                                  className="hidden"
+                                  accept="image/*"
+                              />
+                           </div>
+                           <div className="flex-grow">
+                                <label htmlFor="username" className="block text-sm font-medium text-gray-700">Nombre de Usuario</label>
+                                <input
+                                    type="text"
+                                    id="username"
+                                    value={username}
+                                    onChange={(e) => setUsername(e.target.value)}
+                                    className="mt-1 w-full p-3 border rounded-md focus:ring-blue-500 focus:border-blue-500 text-lg"
+                                />
+                           </div>
+                      </div>
+                      
+                      {/* --- Change Password Section --- */}
+                      <div className="border-t pt-6">
+                           <h3 className="text-lg font-semibold text-black mb-4">Cambiar Contraseña</h3>
+                           <div className="space-y-4">
+                               <div>
+                                   <label className="text-sm font-medium text-black">Contraseña Actual</label>
+                                   <input type="password" value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} placeholder="••••••••" className="mt-1 w-full p-3 border rounded-md focus:ring-blue-500 focus:border-blue-500"/>
+                                   <p className="text-xs text-gray-500 mt-1">Requerida para establecer una nueva contraseña.</p>
+                               </div>
+                               <div>
+                                   <label className="text-sm font-medium text-black">Nueva Contraseña</label>
+                                   <input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="••••••••" className="mt-1 w-full p-3 border rounded-md focus:ring-blue-500 focus:border-blue-500"/>
+                               </div>
+                               <div>
+                                   <label className="text-sm font-medium text-black">Confirmar Nueva Contraseña</label>
+                                   <input type="password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} placeholder="••••••••" className="mt-1 w-full p-3 border rounded-md focus:ring-blue-500 focus:border-blue-500"/>
+                               </div>
+                           </div>
+                      </div>
+                      
+                      {/* --- Save Profile Button --- */}
+                      <div className="border-t pt-6 text-right">
+                          <button type="submit" disabled={isSaving} className="bg-blue-600 text-white py-2 px-6 rounded-md hover:bg-blue-700 transition font-semibold text-lg disabled:bg-blue-400">
+                              {isSaving ? 'Guardando...' : 'Guardar Cambios'}
+                          </button>
+                      </div>
+                  </form>
+
+                  {/* --- Backup and Restore Section --- */}
+                  <div className="border-t mt-8 pt-6">
+                      <h3 className="text-lg font-semibold text-black mb-4">Backup y Restauración</h3>
+                      <p className="text-sm text-gray-600 mb-4">
+                          Guarde una copia de seguridad de todos los usuarios y tickets en su computadora, o restaure desde un archivo guardado.
+                      </p>
+                      <div className="flex flex-col sm:flex-row gap-4">
+                          <button onClick={handleExport} className="flex-1 bg-green-600 text-white py-2 px-4 rounded-md hover:bg-green-700 transition font-semibold flex items-center justify-center">
+                              <DownloadIcon /> Exportar Datos
+                          </button>
+                          <button onClick={() => importInputRef.current?.click()} className="flex-1 bg-yellow-500 text-white py-2 px-4 rounded-md hover:bg-yellow-600 transition font-semibold flex items-center justify-center">
+                              <UploadIcon /> Importar Datos
+                          </button>
+                          <input
+                              type="file"
+                              ref={importInputRef}
+                              onChange={handleImport}
+                              className="hidden"
+                              accept=".json"
+                          />
+                      </div>
+                  </div>
+      
+                  {message.text && (
+                      <div className={`mt-6 p-3 rounded-md text-center text-sm font-medium ${
+                          message.type === 'success' ? 'bg-green-100 text-green-800' : 
+                          message.type === 'error' ? 'bg-red-100 text-red-800' : 
+                          'bg-blue-100 text-blue-800'}`
+                      }>
+                          {message.text}
+                      </div>
+                  )}
+                </div>
+              </div>
+          );
+      };
+
+      // --- From components/LoginPage.tsx ---
+      const LoginPage = () => {
+        const { login, register } = useAuth();
+        const [isLoginView, setIsLoginView] = useState(true);
+        const [username, setUsername] = useState('');
+        const [password, setPassword] = useState('');
+        const [error, setError] = useState('');
+        const [isAnimatingOut, setIsAnimatingOut] = useState(false);
+        const [showSuccess, setShowSuccess] = useState(false);
+        const [isLoading, setIsLoading] = useState(false);
+        
+        const handleSubmit = async (e) => {
+            e.preventDefault();
+            setError('');
+            if (!username || !password) {
+                setError('Usuario y contraseña son requeridos.');
+                return;
+            }
+            setIsLoading(true);
+            
+            if (isLoginView) {
+                const result = await login(username, password);
+                if (result.success) {
+                    setIsAnimatingOut(true);
+                    // No need to set isLoading to false, the component will unmount.
+                } else {
+                    setError(result.message);
+                    setIsLoading(false);
+                }
+            } else { // Register View
+                const result = await register(username, password);
+                setIsLoading(false);
+                if (result.success) {
+                    setShowSuccess(true);
+                    setUsername('');
+                    setPassword('');
+                    setIsLoginView(true);
+                    setTimeout(() => setShowSuccess(false), 2500);
+                } else {
+                    setError(result.message);
+                }
+            }
+        };
+
+        return (
+            <div className="min-h-screen flex items-center justify-center bg-gray-100 p-4">
+                {showSuccess && (
+                    <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-50">
+                        <div className="bg-white rounded-lg shadow-xl p-8 text-center flex flex-col items-center">
+                            <svg xmlns="http://www.w3.org/2000/svg" className="h-16 w-16 text-green-500 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                            </svg>
+                            <h2 className="text-2xl font-bold text-gray-800">¡Usuario Registrado!</h2>
+                            <p className="text-gray-600 mt-2">Ahora puede iniciar sesión.</p>
+                        </div>
+                    </div>
+                )}
+                <div className={`w-full max-w-md bg-white rounded-lg shadow-xl p-8 transition-all duration-500 ease-in-out ${isAnimatingOut ? 'transform scale-50 opacity-0' : 'transform scale-100 opacity-100'}`}>
+                    <h1 className="text-3xl font-bold text-center text-blue-900 mb-4">Terminal de Quiniela</h1>
+                    <div className="flex border rounded-md mb-6 bg-gray-100 p-1">
+                        <button 
+                          onClick={() => { setIsLoginView(true); setError(''); }} 
+                          className={`flex-1 py-2 rounded-md transition-colors font-medium ${isLoginView ? 'bg-blue-600 text-white shadow' : 'text-blue-600 hover:bg-gray-200'}`}
+                        >
+                          Iniciar Sesión
+                        </button>
+                        <button 
+                          onClick={() => { setIsLoginView(false); setError(''); }} 
+                          className={`flex-1 py-2 rounded-md transition-colors font-medium ${!isLoginView ? 'bg-blue-600 text-white shadow' : 'text-blue-600 hover:bg-gray-200'}`}
+                        >
+                          Registrarse
+                        </button>
+                    </div>
+                    <form onSubmit={handleSubmit} className="space-y-6">
+                        <div>
+                            <label className="text-sm font-medium text-black">Usuario</label>
+                            <input type="text" value={username} onChange={e => setUsername(e.target.value)} className="mt-1 w-full p-3 border rounded-md focus:ring-blue-500 focus:border-blue-500"/>
+                        </div>
+                        <div>
+                            <label className="text-sm font-medium text-black">Contraseña</label>
+                            <input type="password" value={password} onChange={e => setPassword(e.target.value)} className="mt-1 w-full p-3 border rounded-md focus:ring-blue-500 focus:border-blue-500"/>
+                        </div>
+                        {error && <p className="text-red-500 text-sm text-center">{error}</p>}
+                        <button type="submit" disabled={isLoading} className={`w-full text-white py-3 rounded-md transition font-semibold text-lg flex justify-center items-center disabled:bg-gray-400 ${isLoginView ? 'bg-blue-600 hover:bg-blue-700' : 'bg-green-600 hover:bg-green-700'}`}>
+                            {isLoading ? <SpinnerIcon /> : (isLoginView ? 'Ingresar' : 'Crear Cuenta')}
+                        </button>
+                    </form>
+                </div>
+            </div>
+        );
+      };
+
+      // --- From App.tsx ---
+      const AppContent = () => {
+        const [view, setView] = useState('betting');
+        const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+        const currentTime = useClock();
+        const { currentUser, logout } = useAuth();
+        
+        const currentDraw = useMemo(() => {
+          const now = currentTime;
+          const timeString = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+          const nextDraw = DRAW_TIMES.find(draw => draw.time > timeString);
+          if (nextDraw) {
+              const drawIndex = DRAW_TIMES.findIndex(d => d.time === nextDraw.time);
+              return {
+                  name: nextDraw.name,
+                  number: BASE_DRAW_NUMBER + drawIndex,
+                  isFinished: false,
+              };
+          }
+          const lastDraw = DRAW_TIMES[DRAW_TIMES.length - 1];
+          const lastDrawIndex = DRAW_TIMES.length - 1;
+          return {
+              name: `Sorteos Finalizados`,
+              number: BASE_DRAW_NUMBER + lastDrawIndex,
+              isFinished: true,
+          };
+        }, [currentTime]);
+
+        useEffect(() => {
+          if (currentDraw) {
+            document.title = `Quiniela - Sorteo N° ${currentDraw.number} (${currentDraw.name})`;
+          } else {
+            document.title = 'Quiniela Argentina Terminal';
+          }
+        }, [currentDraw]);
+
+        const Header = () => (
+          <header className="bg-blue-900 text-white shadow-md print:hidden">
+            <div className="container mx-auto px-4 py-3 flex justify-between items-center">
+              <div>
+                <h1 className="text-xl md:text-2xl font-bold">Agencia de Quiniela</h1>
+              </div>
+              <div className="text-center text-yellow-300">
+                  <p className="font-semibold">{currentDraw.isFinished ? 'Jornada Finalizada' : 'PRÓXIMO SORTEO'}</p>
+                  <p className="text-sm">{currentDraw.name} - N° {currentDraw.number}</p>
+              </div>
+              <div className="text-right">
+                <div className="flex items-center justify-end gap-4">
+                    <div className="flex items-center gap-2 text-blue-200">
+                       <button 
+                         onClick={() => setIsProfileModalOpen(true)} 
+                         className="rounded-full transition-transform duration-200 hover:scale-110 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-blue-900 focus:ring-white"
+                         aria-label="Abrir perfil de usuario"
+                       >
+                         {currentUser.avatar ? (
+                             <img src={currentUser.avatar} alt="Avatar" className="w-8 h-8 rounded-full object-cover border-2 border-blue-400" />
+                         ) : (
+                             <UserIcon className="w-8 h-8 p-1 bg-blue-700 rounded-full" />
+                         )}
+                       </button>
+                       <span className="font-semibold">{currentUser.username}</span>
+                    </div>
+                    <button onClick={logout} className="flex items-center gap-2 text-sm text-white bg-red-600 hover:bg-red-700 rounded-md px-3 py-1 transition-colors">
+                      <LogoutIcon />
+                      Salir
+                    </button>
+                </div>
+                <div className="mt-1">
+                    <p className="font-mono text-lg">{currentTime.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}</p>
+                    <p className="text-sm text-blue-300">{formatFullDate(currentTime)}</p>
+                </div>
+              </div>
+            </div>
+            <nav className="bg-blue-800">
+              <div className="container mx-auto px-4 flex">
+                <button onClick={() => setView('betting')} className={`px-4 py-2 text-sm font-medium transition-colors ${view === 'betting' ? 'bg-blue-600 text-white' : 'text-blue-200 hover:bg-blue-700'}`}>
+                  Carga de Apuestas
+                </button>
+                <button onClick={() => setView('reports')} className={`px-4 py-2 text-sm font-medium transition-colors ${view === 'reports' ? 'bg-blue-600 text-white' : 'text-blue-200 hover:bg-blue-700'}`}>
+                  Reportes y Caja
+                </button>
+                <button onClick={() => setView('results')} className={`px-4 py-2 text-sm font-medium transition-colors ${view === 'results' ? 'bg-blue-600 text-white' : 'text-blue-200 hover:bg-blue-700'}`}>
+                  Resultados
+                </button>
+              </div>
+            </nav>
+          </header>
+        );
+
+        const renderView = () => {
+          switch (view) {
+            case 'betting': return <BettingPage />;
+            case 'reports': return <ReportsPage />;
+            case 'results': return <ResultsPage />;
+            default: return <BettingPage />;
+          }
+        }
+
+        return (
+          <AppProvider user={currentUser}>
+            <div className="min-h-screen bg-gray-100 font-sans flex flex-col">
+              <Header />
+              <main className="container mx-auto p-2 md:p-4 flex-grow">
+                {renderView()}
+              </main>
+              <footer className="text-center py-4 text-xs text-gray-500 print:hidden">
+                <p>Desarrollado por Sebastián © 2025 Todos los derechos reservados.</p>
+              </footer>
+              {isProfileModalOpen && <ProfileModal onClose={() => setIsProfileModalOpen(false)} />}
+            </div>
+          </AppProvider>
+        );
+      };
+
+      const App = () => {
+        const { currentUser } = useAuth();
+        return currentUser ? <AppContent /> : <LoginPage />;
+      }
+
+      // --- From index.tsx (entry point) ---
+      const rootElement = document.getElementById('root');
+      if (!rootElement) {
+        throw new Error("Could not find root element to mount to");
+      }
+      const root = ReactDOM.createRoot(rootElement);
+      root.render(
+        <React.StrictMode>
+          <AuthProvider>
+            <App />
+          </AuthProvider>
+        </React.StrictMode>
+      );
+      
+      // --- END OF COMBINED APPLICATION CODE ---
+    </script>
+  <script type="module" src="/index.tsx"></script>
+</body>
+</html>
